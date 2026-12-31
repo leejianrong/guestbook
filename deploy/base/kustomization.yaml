@@ -3,11 +3,12 @@ kind: Kustomization
 namespace: guestbook
 resources:
   - namespace.yaml
-  - pvc.yaml
+  - postgres.yaml
   - deployment.yaml
   - service.yaml
   - ingress.yaml
   - networkpolicy.yaml
+  - pdb.yaml
 images:
   - name: ghcr.io/leejianrong/guestbook
     newTag: latest

@@ -1,14 +1,14 @@
 # Guestbook
 
 A small guestbook for the web. Visitors with an invite code leave their name and a short
-message, and everyone who has the page open sees it appear straight away. It is built to run on a
-home K3s cluster.
+message, and everyone who has the page open sees it within a few seconds. It runs as three copies
+on a home K3s cluster, with PostgreSQL behind them.
 
 ![The guestbook page with a form and three messages](docs/screenshot.png)
 
 ## Run it
 
-You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 for you if needed.
+You need [uv](https://docs.astral.sh/uv/) and [podman](https://podman.io/).
 
 ```bash
 git clone https://github.com/leejianrong/guestbook
@@ -16,10 +16,12 @@ cd guestbook
 INVITE_CODE=choose-a-code make dev
 ```
 
-Open the address it prints. Press Ctrl+C to stop. If you leave out `INVITE_CODE`, you can read
-messages but nobody can post.
+Open the address it prints. Press Ctrl+C to stop. `make dev` starts a PostgreSQL container for
+you and removes it, with its messages, when you stop. To keep messages, set `DATABASE_URL` to your
+own database. If you leave out `INVITE_CODE`, you can read messages but nobody can post.
 
-`make` on its own lists the other targets: `test`, `lint` and `image` (which uses podman).
+`make` on its own lists the other targets: `test`, `lint` and `image`. Plain `uv run pytest` runs
+only the tests that need no database.
 
 ## Use the API
 
@@ -41,7 +43,8 @@ curl -X DELETE http://127.0.0.1:8001/admin/messages/3 \
   -H "Authorization: Bearer $ADMIN_SECRET"
 ```
 
-The `id` of each message is in `/api/messages`.
+The `id` of each message is in `/api/messages`. To post safely from a script that retries, send
+your own `request_id` (8 to 64 letters, digits or dashes). The same `request_id` posts only once.
 
 ## Configure it
 
@@ -51,7 +54,8 @@ Everything is set with environment variables.
 | --- | --- | --- |
 | `INVITE_CODE` | Code needed to post | none, so posting is off |
 | `ADMIN_SECRET` | Secret needed to delete messages | none, so admin is off |
-| `DB_PATH` | SQLite file | `data/guestbook.db` (`/data/guestbook.db` in the image) |
+| `DATABASE_URL` | PostgreSQL connection string | none, so the `PG*` variables are used |
+| `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | The usual PostgreSQL variables | libpq defaults |
 | `HOST` | Address to listen on | `127.0.0.1` (`0.0.0.0` in the image) |
 | `PORT` | Public port | `8000` |
 | `INTERNAL_PORT` | Port for metrics and admin | `8001` |
@@ -59,13 +63,12 @@ Everything is set with environment variables.
 | `CLIENT_IP_HEADER` | Header that holds the visitor address | `x-forwarded-for` |
 | `POSTS_PER_MINUTE` | Post attempts per visitor | `5` |
 | `GLOBAL_POSTS_PER_MINUTE` | Messages accepted from everyone | `30` |
-| `STREAMS_PER_CLIENT` | Open tabs per visitor | `50` |
-| `DRAIN_SECONDS` | Time open tabs get to disconnect on shutdown | `3` |
 | `POD_NAME`, `NODE_NAME` | Shown in the page footer | host name, `local` |
 
 ### Visitor addresses
 
-Behind a proxy, every visitor seems to come from the proxy's address. Until you set
+The limits are kept in the database, so they are the same whichever copy answers. Behind a
+proxy, every visitor seems to come from the proxy's address. Until you set
 `TRUSTED_PROXIES`, all visitors therefore share one rate limit. That is safe but strict.
 
 Behind Cloudflare Tunnel and Traefik, set `TRUSTED_PROXIES` to the pod network of your cluster
@@ -77,34 +80,57 @@ Both variables go in the `env` list in `deploy/base/deployment.yaml`.
 
 ## Deploy it on K3s
 
-The image is built by GitHub Actions on each push to `main` and pushed to
-`ghcr.io/leejianrong/guestbook`. Check the package settings on GitHub after the first push.
-If the package is private, make it public, or the cluster cannot pull it.
+GitHub Actions builds the image on each push to `main` and pushes it to
+`ghcr.io/leejianrong/guestbook`. The package must be public, or the cluster cannot pull it.
 
 1. Set your hostname in `deploy/overlays/home/kustomization.yaml`.
-2. Apply the manifests.
+2. Create the namespace and the two secrets. They are not stored in git. Skip any you already
+   have.
 
    ```bash
-   kubectl apply -k deploy/overlays/home
-   ```
+   kubectl create namespace guestbook
 
-3. Create the secret. It is not stored in git. Put your own values in place of the examples.
-
-   ```bash
    kubectl -n guestbook create secret generic guestbook-secrets \
      --from-literal=INVITE_CODE='<your invite code>' \
      --from-literal=ADMIN_SECRET="$(openssl rand -hex 32)"
+
+   openssl rand -hex 32 | tr -d '\n' | kubectl -n guestbook create secret generic guestbook-db \
+     --from-file=password=/dev/stdin
    ```
 
-4. Restart the app so it reads the secret.
+3. Apply the manifests and wait.
 
    ```bash
-   kubectl -n guestbook rollout restart deploy/guestbook
+   kubectl apply -k deploy/overlays/home
+   kubectl -n guestbook rollout status statefulset/guestbook-postgres
+   kubectl -n guestbook rollout status deploy/guestbook
    ```
 
-The app runs as one copy, because SQLite and the rate limits live in one process. An update
-stops the old pod before it starts the new one, so the page is away for a few seconds. The
-database is on a `local-path` volume, which is tied to one node and is not backed up.
+Later updates: once the image is built, run `kubectl -n guestbook rollout restart deploy/guestbook`.
+New copies start and pass their readiness check before old ones stop.
+
+PostgreSQL reads the password in `guestbook-db` only when it first creates its data. Changing the
+secret later does not change the database password.
+
+### What can still go down
+
+There are three copies of the app, spread over the nodes, but one PostgreSQL. While it is
+unreachable, no copy is ready and the site is down. The copies recover by themselves when it comes
+back. Its data is on a `local-path` volume, which is tied to one node and is not backed up. To take
+a copy:
+
+```bash
+kubectl -n guestbook exec statefulset/guestbook-postgres -- \
+  pg_dump -U guestbook guestbook > ~/guestbook-backup.sql
+```
+
+### Upgrading from the SQLite version
+
+Messages are not moved across. The old volume stays until you delete it, which cannot be undone:
+
+```bash
+kubectl -n guestbook delete pvc guestbook-data
+```
 
 ### Reach admin and metrics
 
@@ -116,17 +142,18 @@ computer on your home network with access to the cluster:
 kubectl -n guestbook port-forward deploy/guestbook 8001:8001
 ```
 
-Then use the `curl` command above. Prometheus can scrape
-`guestbook-internal.guestbook.svc:8001/metrics`. Metrics need no secret.
+Then use the `curl` command above. Metrics need no secret. Have Prometheus scrape each pod, not
+the Service, or each scrape reads a different copy. The counters are per copy, so add them up.
+`guestbook_messages` comes from the database and is the same on every copy, so do not add it up.
 
 Never add an Ingress or tunnel route to `guestbook-internal`.
 
 ## How it is put together
 
-`guestbook/storage.py` holds the database and `guestbook/service.py` holds the rules for
-posting. Neither knows about the web. The page is built with
-[indah](https://pypi.org/project/indah/) in `guestbook/ui.py`, which can be swapped for another
-front end without touching the rest.
+`guestbook/storage.py` holds the database and `guestbook/service.py` holds the rules for posting.
+Neither knows about the web. The page is one HTML file, one style sheet and one script in
+`guestbook/static/`, with no build step and nothing loaded from elsewhere. It asks the API for news
+every few seconds while it is in view.
 
 ## Licence
 

@@ -1,0 +1,134 @@
+:root {
+  --desk: #e4ebe9;
+  --sheet: #fdfefd;
+  --ink: #17233b;
+  --faded: #55627a;
+  --rule: #c5d6de;
+  --margin: #c2415a;
+  --cloth: #1f4d3f;
+  --on-cloth: #eef6f2;
+  --button: #1f4d3f;
+  --on-button: #ffffff;
+  --book: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", serif;
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --margin-width: 8rem;
+  --gap: 1.25rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk: #0b0f16;
+    --sheet: #151c29;
+    --ink: #e6ecf5;
+    --faded: #9aa8bd;
+    --rule: #2b3a4f;
+    --margin: #d9687d;
+    --cloth: #16372d;
+    --button: #8ccbb2;
+    --on-button: #0b1a14;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0 auto;
+  max-width: 44rem;
+  padding: 1rem;
+  background: var(--desk);
+  color: var(--ink);
+  font: 1rem/1.5 var(--ui);
+}
+.cover {
+  background: var(--cloth);
+  color: var(--on-cloth);
+  border-radius: 6px 6px 0 0;
+  padding: 2rem var(--gap) 1.25rem calc(var(--margin-width) + var(--gap));
+}
+h1 { margin: 0; font: italic 400 clamp(2.25rem, 9vw, 3.25rem)/1.1 var(--book); }
+
+/* The ledger page: a red double rule divides the margin from the writing, top to bottom. */
+.sheet {
+  background:
+    linear-gradient(90deg,
+      transparent var(--margin-width), var(--margin) 0 calc(var(--margin-width) + 1px),
+      transparent 0 calc(var(--margin-width) + 4px), var(--margin) 0 calc(var(--margin-width) + 5px),
+      transparent 0),
+    var(--sheet);
+  border-radius: 0 0 6px 6px;
+  padding: var(--gap) 0;
+}
+.note { margin: 0; padding: 0.5rem var(--gap) 0.5rem calc(var(--margin-width) + var(--gap)); color: var(--faded); }
+
+form, li {
+  display: grid;
+  grid-template-columns: var(--margin-width) minmax(0, 1fr);
+}
+form { row-gap: 1rem; padding-bottom: 1.75rem; border-bottom: 3px double var(--rule); }
+form > :not(label) { margin: 0 var(--gap); }
+form > input { width: calc(100% - 2 * var(--gap)); }
+label, time {
+  text-align: right;
+  padding-right: 0.75rem;
+  color: var(--faded);
+  font-size: 0.875rem;
+}
+label { padding-top: 0.45rem; }
+input, textarea {
+  border: 0;
+  border-bottom: 1px solid var(--faded);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: 1.125rem/1.75rem var(--book);
+  padding: 0.25rem 0;
+}
+textarea {
+  display: block;
+  width: 100%;
+  border: 0; /* the last ruled line is its edge */
+  resize: vertical;
+  /* ruled lines that scroll with the writing */
+  background: repeating-linear-gradient(transparent 0 calc(1.75rem - 1px), var(--rule) 0 1.75rem) local;
+  background-position: 0 0.25rem;
+}
+small { display: block; text-align: right; color: var(--faded); }
+small.over { color: var(--margin); font-weight: 600; }
+.actions { grid-column: 2; }
+button {
+  font: 600 1rem var(--ui);
+  min-height: 2.75rem;
+  padding: 0 1.5rem;
+  border: 0;
+  border-radius: 4px;
+  background: var(--button);
+  color: var(--on-button);
+  cursor: pointer;
+}
+button:disabled { opacity: 0.6; cursor: progress; }
+:focus-visible { outline: 3px solid var(--margin); outline-offset: 2px; }
+#status { margin: 0.75rem 0 0; min-height: 1.5rem; }
+
+ol { list-style: none; margin: 0; padding: 0; }
+li { padding: 1.25rem 0; border-bottom: 1px solid var(--rule); }
+li:last-child { border-bottom: 0; }
+li > div { padding: 0 var(--gap); overflow-wrap: anywhere; }
+li p { margin: 0; font: 1.125rem/1.6 var(--book); }
+li .by { text-align: right; font-style: italic; font-size: 1.25rem; margin-top: 0.25rem; }
+time { line-height: 1.8; }
+time span { display: block; }
+li.new { animation: ink 2.5s ease-out; }
+@keyframes ink { from { background: color-mix(in srgb, var(--margin) 18%, transparent); } }
+@media (prefers-reduced-motion: reduce) { li.new { animation: none; } }
+
+footer { padding: 0.75rem var(--gap); color: var(--faded); font-size: 0.8125rem; text-align: center; overflow-wrap: anywhere; }
+
+@media (max-width: 34rem) {
+  :root { --margin-width: 0.75rem; --gap: 1rem; }
+  body { padding: 0.5rem; }
+  .cover { padding-left: calc(var(--margin-width) + var(--gap)); }
+  form, li { display: block; padding-left: calc(var(--margin-width) + 5px); }
+  form > *, form > :not(label) { display: block; margin: 0 var(--gap); }
+  label { text-align: left; padding: 1rem 0 0; }
+  .actions { margin-top: 1.25rem; }
+  time { display: block; text-align: left; padding: 0 var(--gap); }
+  time span { display: inline; margin-right: 0.5rem; }
+}

@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 
 from guestbook.clientip import resolve_client
@@ -10,6 +13,7 @@ def test_defaults_trust_and_enable_nothing():
     assert settings.trusted_proxies == ()
     assert settings.invite_code == settings.admin_secret == ""
     assert settings.host == "127.0.0.1"
+    assert settings.database_url == ""
 
 
 @pytest.mark.parametrize("value", ["0.0.0.0/0", "::/0", "*", "nonsense"])
@@ -36,3 +40,15 @@ def test_one_ipv6_network_is_one_client():
     assert client_key("2001:db8::1") == client_key("2001:db8::ffff:2")
     assert client_key("2001:db8::1") != client_key("2001:db8:0:1::1")
     assert client_key("::ffff:192.0.2.1") == "192.0.2.1"
+
+
+def test_every_place_pins_the_same_postgres():
+    root = Path(__file__).parent.parent
+    places = ["scripts/with_postgres.py", "deploy/base/postgres.yaml", ".github/workflows/ci.yml"]
+    digests = {
+        place: set(re.findall(r"postgres:17-alpine[\"\s]*@sha256:([0-9a-f]{64})", text))
+        for place in places
+        for text in [(root / place).read_text()]
+    }
+    assert all(len(found) == 1 for found in digests.values()), digests
+    assert len(set.union(*digests.values())) == 1, digests

@@ -2,12 +2,8 @@
 
 import ipaddress
 from collections.abc import Iterable
-from contextvars import ContextVar
 
 from .config import Network
-
-# The address behind the current request, for code that has no request object (the UI handlers).
-current_client: ContextVar[str] = ContextVar("current_client", default="unknown")
 
 
 def _ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:

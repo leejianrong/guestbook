@@ -12,10 +12,8 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 COPY --from=build /app/.venv /app/.venv
-RUN mkdir /data && chown 10001:10001 /data
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 HOST=0.0.0.0 DB_PATH=/data/guestbook.db
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 HOST=0.0.0.0
 # Numeric, so Kubernetes can check runAsNonRoot.
 USER 10001:10001
-VOLUME /data
 EXPOSE 8000 8001
 CMD ["python", "-m", "guestbook"]

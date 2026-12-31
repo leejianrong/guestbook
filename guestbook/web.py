@@ -2,22 +2,26 @@
 
 ``public_app`` is what the Ingress routes to: the page and the message API. ``internal_app`` is
 a separate app on a separate port for metrics and admin, which the public side cannot reach.
+
+Handlers that use the database are plain functions, so FastAPI runs them in a thread.
 """
 
 import hmac
 import json
 import logging
 import time
-from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, JSONResponse
 
-from .clientip import current_client, resolve_client
+from . import __version__, page
+from .clientip import resolve_client
 from .config import Settings
 from .metrics import Metrics
-from .service import Guestbook, PostError, RateLimiter
+from .service import Guestbook, PostError
+from .storage import RateLimited, Unavailable
 
 log = logging.getLogger("guestbook.access")
 
@@ -49,7 +53,6 @@ class Gateway:
             self.settings.client_ip_header,
         )
         scope = dict(scope, client=(client, 0))
-        token = current_client.set(client)
         started = time.monotonic()
         method, path = scope["method"], scope["path"]
 
@@ -58,7 +61,8 @@ class Gateway:
                 status = message["status"]
                 message["headers"] = [*message.get("headers", []), *_SECURITY_HEADERS]
                 self.metrics.count(method, path, status)
-                if path not in ("/health", "/ready"):  # probes would drown the log
+                # Probes and the page's polling would drown the log.
+                if path not in ("/health", "/ready") and not (method == "GET" and status == 304):
                     log.info(
                         "request",
                         extra={
@@ -71,14 +75,20 @@ class Gateway:
                     )
             await send(message)
 
-        try:
-            await self.app(scope, receive, send_wrapper)
-        finally:
-            current_client.reset(token)
+        await self.app(scope, receive, send_wrapper)
 
 
-def _app(**kwargs) -> FastAPI:
-    return FastAPI(docs_url=None, redoc_url=None, openapi_url=None, **kwargs)
+def _app() -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(Unavailable)
+    def unavailable(_request: Request, error: Unavailable) -> JSONResponse:
+        logging.getLogger("guestbook").warning(
+            "database unavailable", extra={"error": type(error.__cause__).__name__}
+        )
+        return _error(503, "unavailable", "The guestbook is not available right now.", 2)
+
+    return app
 
 
 def _error(status: int, reason: str, detail: str, retry_after: int = 0) -> JSONResponse:
@@ -95,31 +105,44 @@ async def _read_body(request: Request) -> bytes | None:
     return body
 
 
-def public_app(book: Guestbook, ui, settings: Settings, metrics: Metrics):
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI):
-        yield
-        # The server drains on SIGTERM before it gets here (see server.py). This covers any
-        # other way of stopping, and does nothing when the drain is already over.
-        await ui.drain()
+def public_app(book: Guestbook, settings: Settings, metrics: Metrics):
+    app = _app()
+    html, policy = page.build()
+    # Which replica answered, for the page footer.
+    replica = {
+        "X-Guestbook-Version": __version__,
+        "X-Guestbook-Pod": settings.pod_name,
+        "X-Guestbook-Node": settings.node_name,
+    }
 
-    app = _app(lifespan=lifespan)
+    @app.get("/")
+    async def index() -> HTMLResponse:
+        return HTMLResponse(
+            html, headers={"Content-Security-Policy": policy, "Cache-Control": "no-cache"}
+        )
 
     @app.get("/health")
     async def health() -> dict:
         return {"status": "ok"}
 
     @app.get("/ready")
-    async def ready() -> JSONResponse:
-        ok = book.storage.ready() and not ui.draining
+    def ready() -> JSONResponse:
+        ok = book.storage.ready()
         return JSONResponse({"ready": ok}, 200 if ok else 503)
 
     @app.get("/api/messages")
-    async def messages() -> dict:
-        return {
+    def messages(request: Request) -> Response:
+        newest, count = book.storage.state()
+        etag = f'"{newest}-{count}-{int(book.posting_enabled)}"'
+        headers = {"ETag": etag, "Cache-Control": "no-cache", **replica}
+        # A proxy that compresses may have turned the tag into a weak one (W/).
+        if request.headers.get("if-none-match", "").removeprefix("W/") == etag:
+            return Response(status_code=304, headers=headers)
+        body = {
             "posting_enabled": book.posting_enabled,
-            "messages": [asdict(m) for m in book.recent()],
+            "messages": [asdict(m) for m in book.storage.recent()],
         }
+        return JSONResponse(body, headers=headers)
 
     @app.post("/api/messages")
     async def post(request: Request) -> JSONResponse:
@@ -137,17 +160,18 @@ def public_app(book: Guestbook, ui, settings: Settings, metrics: Metrics):
         if not isinstance(data, dict):
             return _error(400, "invalid", "Send a JSON object.")
         try:
-            saved = book.post(
+            saved = await run_in_threadpool(
+                book.post,
                 data.get("name"),
                 data.get("message"),
                 data.get("invite_code"),
-                current_client.get(),
+                request.client.host,
+                data.get("request_id"),
             )
         except PostError as error:
             return _error(error.status, error.reason, error.detail, error.retry_after)
-        return JSONResponse(asdict(saved), 201)
+        return JSONResponse(asdict(saved), 201, headers=replica)
 
-    app.mount("/", ui.app)  # last, so the routes above win
     return Gateway(app, settings, metrics)
 
 
@@ -155,24 +179,24 @@ def internal_app(book: Guestbook, settings: Settings, metrics: Metrics) -> FastA
     app = _app()
 
     @app.get("/metrics")
-    async def show_metrics() -> Response:
+    def show_metrics() -> Response:
         return Response(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
     if not settings.admin_secret:  # the admin routes do not exist at all
         return app
 
     expected = f"Bearer {settings.admin_secret}".encode()
-    failures = RateLimiter(10)
 
     @app.delete("/admin/messages/{message_id}")
-    async def delete(message_id: int, request: Request) -> Response:
+    def delete(message_id: int, request: Request) -> Response:
         client = request.client.host if request.client else "unknown"
         given = request.headers.get("authorization", "").encode("latin-1", "replace")
         if not hmac.compare_digest(given, expected):
-            wait = failures.take(client)
             logging.getLogger("guestbook").warning("admin auth failed", extra={"client": client})
-            if wait:
-                return _error(429, "rate_limited", "Too many attempts.", wait)
+            try:
+                book.storage.hit(f"admin:{client}", 10)
+            except RateLimited as limited:
+                return _error(429, "rate_limited", "Too many attempts.", limited.wait)
             return _error(401, "unauthorized", "Wrong or missing admin secret.")
         if not 0 < message_id < 2**63 or not book.delete(message_id):
             return _error(404, "not_found", "No such message.")

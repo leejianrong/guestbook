@@ -3,9 +3,11 @@ kind: Deployment
 metadata:
   name: guestbook
 spec:
-  replicas: 1 # SQLite and the rate limits live in one process: do not raise this
+  replicas: 3
+  minReadySeconds: 5 # give Traefik time to see a new pod before an old one goes
   strategy:
-    type: Recreate # the old pod lets go of the database before the new one opens it
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   selector:
     matchLabels: {app: guestbook}
   template:
@@ -14,12 +16,18 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false # or Kubernetes adds variables named after the Services
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 30 # more than preStop plus 10 s for requests in flight
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway # still run all three if a node is down
+          labelSelector:
+            matchLabels: {app: guestbook}
+          matchLabelKeys: [pod-template-hash] # spread each rollout on its own
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
-        fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: guestbook
@@ -36,12 +44,19 @@ spec:
             # Nothing is trusted until you set this. See "Visitor addresses" in the README.
             - name: TRUSTED_PROXIES
               value: ""
+            - {name: PGHOST, value: guestbook-postgres}
+            - {name: PGDATABASE, value: guestbook}
+            - {name: PGUSER, value: guestbook}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: guestbook-db, key: password}}
           envFrom:
             # Created by hand, never in git. Without it, posting and admin are switched off.
             - secretRef: {name: guestbook-secrets, optional: true}
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 5
+            timeoutSeconds: 4 # it asks the database, which is given 3 s
+            failureThreshold: 2
           livenessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 10
@@ -55,8 +70,3 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
-          volumeMounts:
-            - {name: data, mountPath: /data}
-      volumes:
-        - name: data
-          persistentVolumeClaim: {claimName: guestbook-data}

@@ -11,6 +11,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_USER: guestbook
+          POSTGRES_HOST_AUTH_METHOD: trust # a throwaway database inside this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U guestbook"
+          --health-interval 2s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://guestbook@127.0.0.1:5432/guestbook
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -15,7 +15,6 @@ from .config import Settings
 from .metrics import Metrics
 from .service import Guestbook
 from .storage import Storage
-from .ui import UI
 from .web import internal_app, public_app
 
 log = logging.getLogger("guestbook")
@@ -23,8 +22,7 @@ log = logging.getLogger("guestbook")
 
 class _Server(uvicorn.Server):
     def capture_signals(self):
-        # uvicorn's own handler would start waiting on the open event streams, which never end
-        # by themselves. serve() below handles the signals and drains first.
+        # With two servers in one process, each would replace the other's signal handler.
         return contextlib.nullcontext()
 
 
@@ -38,44 +36,36 @@ def _server(app, host: str, port: int) -> _Server:
             access_log=False,  # the app writes its own, without query strings
             proxy_headers=False,  # uvicorn would otherwise trust headers from 127.0.0.1
             server_header=False,
-            timeout_graceful_shutdown=5,  # backstop if a connection outlives the drain
+            # Longer than Traefik's 90 s, so the proxy never reuses a connection we just closed.
+            timeout_keep_alive=95,
+            timeout_graceful_shutdown=10,  # finish requests in flight
         )
     )
 
 
 async def serve(settings: Settings) -> None:
-    storage = Storage(settings.db_path)
+    storage = Storage(settings.database_url)
     book = Guestbook(
         storage,
         settings.invite_code,
         settings.posts_per_minute,
         settings.global_posts_per_minute,
     )
-    ui = UI(book, settings)
     metrics = Metrics(book)
     servers = [
-        _server(public_app(book, ui, settings, metrics), settings.host, settings.port),
+        _server(public_app(book, settings, metrics), settings.host, settings.port),
         _server(internal_app(book, settings, metrics), settings.host, settings.internal_port),
     ]
     loop = asyncio.get_running_loop()
-    stopping: list[asyncio.Task] = []
-
-    async def stop() -> None:
-        try:
-            await ui.drain()
-        finally:
-            for server in servers:
-                server.should_exit = True
 
     def on_signal(sig: int) -> None:
         if sig == signal.SIGINT:  # Ctrl+C at a terminal should be quiet; errors still show
             logging.disable(logging.INFO)
-        if stopping:  # a second signal: do not wait
-            for server in servers:
-                server.should_exit = server.force_exit = True
-            return
+        again = servers[0].should_exit  # a second signal: do not wait
         log.info("stopping")
-        stopping.append(loop.create_task(stop()))
+        for server in servers:
+            server.should_exit = True
+            server.force_exit = again
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, on_signal, sig)

@@ -7,11 +7,11 @@ TAG ?= dev
 help: ## List the targets
 	@awk -F':.*## ' '/^[a-z-]+:.*## /{printf "  make %-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-dev: ## Run locally on a free port (set INVITE_CODE to allow posting)
-	@uv run --locked python -m guestbook --dev
+dev: ## Run locally on free ports with a throwaway database (needs podman)
+	@uv run --locked python scripts/with_postgres.py DATABASE_URL python -m guestbook --dev
 
-test: ## Run the tests
-	uv run --locked pytest -q
+test: ## Run all tests with a throwaway database (needs podman)
+	uv run --locked python scripts/with_postgres.py TEST_DATABASE_URL pytest -q
 
 lint: ## Check style and formatting
 	uv run --locked ruff check .

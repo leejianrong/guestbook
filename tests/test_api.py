@@ -1,5 +1,6 @@
 import json
 
+import psycopg
 from conftest import ADMIN, CODE
 
 from guestbook.config import parse_networks
@@ -16,7 +17,7 @@ def test_wrong_or_missing_code_is_refused(make_app):
     app = make_app(posts_per_minute=100)
     for code in ("wrong", "", None, 1234, "x" * 5000, CODE[:-1], CODE + "x"):
         assert app.post(code=code).status_code == 403, code
-    assert app.storage.count() == 0
+    assert app.count() == 0
 
 
 def test_posting_is_disabled_without_a_code(make_app):
@@ -25,7 +26,7 @@ def test_posting_is_disabled_without_a_code(make_app):
         response = app.post(code=code)
         assert (response.status_code, response.json()["error"]) == (403, "disabled")
     assert app.public.get("/api/messages").json()["posting_enabled"] is False
-    assert app.storage.count() == 0
+    assert app.count() == 0
 
 
 def test_length_limits_and_bad_input(app):
@@ -43,7 +44,7 @@ def test_length_limits_and_bad_input(app):
     ]
     for fields in bad:
         assert app.post(**fields).status_code == 422, fields
-    assert app.storage.count() == 1
+    assert app.count() == 1
 
 
 def test_whitespace_is_collapsed(app):
@@ -109,21 +110,10 @@ def test_single_address_header(make_app):
 def test_public_app_has_no_metrics_or_admin(app):
     app.post()
     assert app.public.get("/metrics").status_code == 404
-    assert app.public.get("/_indah/doctor").status_code == 404
     bearer = {"Authorization": f"Bearer {ADMIN}"}
     for path in ("/admin/messages/1", "/api/messages/1"):
         assert app.public.delete(path, headers=bearer).status_code in (404, 405)
-    assert app.storage.count() == 1
-
-
-def test_indah_variables_cannot_open_its_pages(make_app, monkeypatch):
-    token = "a-long-token-from-the-environment"
-    monkeypatch.setenv("INDAH_METRICS_TOKEN", token)
-    monkeypatch.setenv("INDAH_DOCTOR_TOKEN", token)
-    app = make_app()
-    bearer = {"Authorization": f"Bearer {token}"}
-    assert app.public.get("/metrics", headers=bearer).status_code == 404
-    assert app.public.get("/_indah/doctor", headers=bearer).status_code == 404
+    assert app.count() == 1
 
 
 def test_admin_delete(app):
@@ -131,11 +121,11 @@ def test_admin_delete(app):
     url = f"/admin/messages/{message_id}"
     assert app.internal.delete(url).status_code == 401
     assert app.internal.delete(url, headers={"Authorization": "Bearer no"}).status_code == 401
-    assert app.storage.count() == 1
+    assert app.count() == 1
     bearer = {"Authorization": f"Bearer {ADMIN}"}
     assert app.internal.delete(url, headers=bearer).status_code == 204
     assert app.internal.delete(url, headers=bearer).status_code == 404
-    assert app.storage.count() == 0
+    assert app.count() == 0
 
 
 def test_admin_is_disabled_without_a_secret(make_app):
@@ -144,7 +134,7 @@ def test_admin_is_disabled_without_a_secret(make_app):
     for header in ("Bearer ", "Bearer", ""):
         response = app.internal.delete("/admin/messages/1", headers={"Authorization": header})
         assert response.status_code == 404
-    assert app.storage.count() == 1
+    assert app.count() == 1
 
 
 def test_metrics(app):
@@ -159,12 +149,53 @@ def test_metrics(app):
     assert "no-such-page" not in text
 
 
-def test_health_and_ready(app):
+def test_without_a_database_the_app_is_alive_but_not_ready(make_app_without_database):
+    app = make_app_without_database()
     assert app.public.get("/health").status_code == 200
-    assert app.public.get("/ready").status_code == 200
-    app.storage.close()
     assert app.public.get("/ready").status_code == 503
-    assert app.public.get("/health").status_code == 200
+    assert app.public.get("/").status_code == 200
+    for response in (app.post(), app.public.get("/api/messages")):
+        assert (response.status_code, response.json()["error"]) == (503, "unavailable")
+        assert response.headers["retry-after"]
+    metrics = app.internal.get("/metrics")
+    assert metrics.status_code == 200
+    assert "guestbook_messages " not in metrics.text
+
+
+def test_recovers_after_its_connections_are_killed(app, db_url):
+    assert app.post().status_code == 201
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+    assert app.post().status_code == 201
+    assert app.public.get("/ready").status_code == 200
+
+
+def test_unchanged_list_is_a_304_and_names_the_replica(make_app):
+    app = make_app(pod_name="pod-a", node_name="node-1")
+    first = app.public.get("/api/messages")
+    etag = first.headers["etag"]
+    for tag in (etag, "W/" + etag):
+        same = app.public.get("/api/messages", headers={"If-None-Match": tag})
+        assert same.status_code == 304
+        assert same.headers["x-guestbook-pod"] == "pod-a"
+        assert same.headers["x-guestbook-node"] == "node-1"
+    message_id = app.post().json()["id"]
+    changed = app.public.get("/api/messages", headers={"If-None-Match": etag})
+    assert changed.status_code == 200
+    app.internal.delete(
+        f"/admin/messages/{message_id}", headers={"Authorization": f"Bearer {ADMIN}"}
+    )
+    after = app.public.get("/api/messages", headers={"If-None-Match": changed.headers["etag"]})
+    assert after.status_code == 200 and after.json()["messages"] == []
+
+
+def test_admin_guessing_is_limited_across_replicas(make_app):
+    replicas = [make_app(), make_app()]
+    codes = [replicas[i % 2].internal.delete("/admin/messages/1").status_code for i in range(11)]
+    assert codes == [401] * 10 + [429]
 
 
 def test_secrets_are_never_logged(app, json_log):

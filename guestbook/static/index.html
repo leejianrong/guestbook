@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Guestbook</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='1' width='12' height='14' rx='1.5' fill='%231f4d3f'/%3E%3Crect x='5' y='1' width='1' height='14' fill='%23c2415a'/%3E%3C/svg%3E">
+<style>/*style*/</style>
+</head>
+<body>
+<header class="cover"><h1>Guestbook</h1></header>
+<main class="sheet">
+  <noscript><p class="note">This page needs JavaScript.</p></noscript>
+  <p class="note" id="closed" hidden>Signing is closed.</p>
+  <form id="sign" method="post" novalidate hidden>
+    <label for="name">Name</label>
+    <input id="name" name="name" autocomplete="name">
+    <label for="message">Message</label>
+    <div>
+      <textarea id="message" name="message" rows="3"></textarea>
+      <small id="count" hidden></small>
+    </div>
+    <label for="code">Invite code</label>
+    <input id="code" name="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="actions">
+      <button id="send">Sign the book</button>
+      <p id="status" role="status"></p>
+    </div>
+  </form>
+  <section aria-label="Messages">
+    <p class="note" id="offline" role="status" hidden>Can't reach the guestbook. Trying again.</p>
+    <p class="note" id="empty" hidden>No one has signed yet.</p>
+    <ol id="entries"></ol>
+  </section>
+</main>
+<footer id="replica"></footer>
+<script>/*script*/</script>
+</body>
+</html>

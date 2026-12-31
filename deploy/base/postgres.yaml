@@ -1,0 +1,96 @@
+# A plain single PostgreSQL. The app only knows the PG* variables, so this can be replaced
+# (for example by CloudNativePG) without changing the app.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: guestbook-postgres
+spec:
+  serviceName: guestbook-postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: guestbook-postgres}
+  template:
+    metadata:
+      labels: {app: guestbook-postgres}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # "postgres" in the alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+          ports:
+            - {name: postgres, containerPort: 5432}
+          env:
+            - {name: POSTGRES_USER, value: guestbook}
+            - {name: POSTGRES_DB, value: guestbook}
+            # Read only when the data directory is first created.
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: guestbook-db, key: password}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          startupProbe:
+            # -h: the server that runs only while the database is first set up has no TCP.
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, guestbook]}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, guestbook]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, guestbook]}
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: guestbook-postgres
+spec:
+  type: ClusterIP
+  selector: {app: guestbook-postgres}
+  ports:
+    - {name: postgres, port: 5432, targetPort: postgres}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: guestbook-postgres
+spec:
+  podSelector:
+    matchLabels: {app: guestbook-postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: guestbook}
+      ports:
+        - {port: 5432, protocol: TCP}
