@@ -78,10 +78,24 @@ someone on your home network, can send that header and pick their own address.
 
 Both variables go in the `env` list in `deploy/base/deployment.yaml`.
 
+## Release a new version
+
+Versions follow [semantic versioning](https://semver.org). A published version is never overwritten.
+
+1. Set the version in `pyproject.toml` and `deploy/base/kustomization.yaml`, run `uv lock`, and add
+   an entry to `CHANGELOG.md`. A test checks that the two versions match.
+2. Commit and push to `main`. This runs the tests and publishes nothing.
+3. Tag the commit and push the tag. This builds the image.
+
+   ```bash
+   git tag -a v1.2.3 -m v1.2.3
+   git push origin v1.2.3
+   ```
+
 ## Deploy it on K3s
 
-GitHub Actions builds the image on each push to `main` and pushes it to
-`ghcr.io/leejianrong/guestbook`. The package must be public, or the cluster cannot pull it.
+GitHub Actions builds the image when you push a version tag, and pushes it to
+`ghcr.io/leejianrong/guestbook` under that version. The package must be public, or the cluster cannot pull it.
 
 1. Set your hostname in `deploy/overlays/home/kustomization.yaml`.
 2. Create the namespace and the two secrets. They are not stored in git. Skip any you already
@@ -106,8 +120,9 @@ GitHub Actions builds the image on each push to `main` and pushes it to
    kubectl -n guestbook rollout status deploy/guestbook
    ```
 
-Later updates: once the image is built, run `kubectl -n guestbook rollout restart deploy/guestbook`.
-New copies start and pass their readiness check before old ones stop.
+Later updates: see "Release a new version", then run `kubectl apply -k deploy/overlays/home`.
+New copies start and pass their readiness check before old ones stop. To go back, set `newTag` in
+`deploy/base/kustomization.yaml` to the earlier version and apply again.
 
 PostgreSQL reads the password in `guestbook-db` only when it first creates its data. Changing the
 secret later does not change the database password.

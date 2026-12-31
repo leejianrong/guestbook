@@ -11,4 +11,4 @@ resources:
   - pdb.yaml
 images:
   - name: ghcr.io/leejianrong/guestbook
-    newTag: latest
+    newTag: "0.2.0"

@@ -30,3 +30,4 @@ face the public internet from a home K3s cluster, three replicas.
 ## Writing
 
 README and UI text use plain simple English, sentence case headings and no em-dashes.
+- Images are built from `v*` tags only, and manifests pin a version, never `latest`. See "Release a new version" in the README.
