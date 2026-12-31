@@ -214,9 +214,7 @@ def test_make_dev_stops_quietly_on_ctrl_c(tmp_path):
     finally:
         os.close(terminal)
     assert tab.ended.wait(2)
-    after = output.split(b"^C", 1)[1]
-    for noise in (b"Error", b"Traceback", b"make:"):
-        assert noise not in after, after
+    assert output.split(b"^C", 1)[1].strip() == b""
     with pytest.raises(httpx.TransportError):
         httpx.get(url + "/health")
     with pytest.raises(ProcessLookupError):  # nothing left in its process group

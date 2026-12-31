@@ -67,7 +67,9 @@ async def serve(settings: Settings) -> None:
             for server in servers:
                 server.should_exit = True
 
-    def on_signal() -> None:
+    def on_signal(sig: int) -> None:
+        if sig == signal.SIGINT:  # Ctrl+C at a terminal should be quiet; errors still show
+            logging.disable(logging.INFO)
         if stopping:  # a second signal: do not wait
             for server in servers:
                 server.should_exit = server.force_exit = True
@@ -76,7 +78,7 @@ async def serve(settings: Settings) -> None:
         stopping.append(loop.create_task(stop()))
 
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, on_signal)
+        loop.add_signal_handler(sig, on_signal, sig)
 
     log.info(
         "starting",
