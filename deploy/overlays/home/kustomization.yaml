@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  # The hostname the app answers on.
+  - target: {kind: Ingress, name: guestbook}
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: guestbook.home.arpa

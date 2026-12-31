@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: guestbook
+spec:
+  selector: {app: guestbook}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+# Metrics and admin. No Ingress may ever point here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: guestbook-internal
+spec:
+  type: ClusterIP
+  selector: {app: guestbook}
+  ports:
+    - {name: internal, port: 8001, targetPort: internal}

@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guestbook
+spec:
+  replicas: 1 # SQLite and the rate limits live in one process: do not raise this
+  strategy:
+    type: Recreate # the old pod lets go of the database before the new one opens it
+  selector:
+    matchLabels: {app: guestbook}
+  template:
+    metadata:
+      labels: {app: guestbook}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false # or Kubernetes adds variables named after the Services
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: guestbook
+          image: ghcr.io/leejianrong/guestbook
+          imagePullPolicy: Always
+          ports:
+            - {name: http, containerPort: 8000}
+            - {name: internal, containerPort: 8001}
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            # Nothing is trusted until you set this. See "Visitor addresses" in the README.
+            - name: TRUSTED_PROXIES
+              value: ""
+          envFrom:
+            # Created by hand, never in git. Without it, posting and admin are switched off.
+            - secretRef: {name: guestbook-secrets, optional: true}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              exec: {command: [sleep, "5"]} # let Traefik stop sending traffic first
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: guestbook-data}
