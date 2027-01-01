@@ -1,0 +1,24 @@
+# Proposes updates to pinned actions, base images and Python packages.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # Wait a week, so a bad release is likely to be caught first.
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    # Wait a week, so a bad release is likely to be caught first.
+    cooldown:
+      default-days: 7
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    # Wait a week, so a bad release is likely to be caught first.
+    cooldown:
+      default-days: 7
