@@ -2,6 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+  - database.yaml
+namespace: guestbook
 patches:
   # The hostname the app answers on.
   - target: {kind: Ingress, name: guestbook}
@@ -9,3 +11,27 @@ patches:
       - op: replace
         path: /spec/rules/0/host
         value: guestbook.home.arpa
+  # Use the CloudNativePG database.
+  - target: {kind: Deployment, name: guestbook}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: guestbook
+      spec:
+        template:
+          spec:
+            containers:
+              - name: guestbook
+                env:
+                  - {name: PGHOST, value: guestbook-pg-rw}
+                  - name: PGPASSWORD
+                    valueFrom: {secretKeyRef: {name: guestbook-pg-app, key: password}}
+  # Let the new database copy from the old one.
+  - target: {kind: NetworkPolicy, name: guestbook-postgres}
+    patch: |-
+      - op: add
+        path: /spec/ingress/0/from/-
+        value:
+          podSelector:
+            matchLabels: {cnpg.io/cluster: guestbook-pg}

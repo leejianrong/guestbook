@@ -97,7 +97,9 @@ Versions follow [semantic versioning](https://semver.org). A published version i
 GitHub Actions builds the image when you push a version tag, and pushes it to
 `ghcr.io/leejianrong/guestbook` under that version. The package must be public, or the cluster cannot pull it.
 
-1. Set your hostname in `deploy/overlays/home/kustomization.yaml`.
+1. Set your hostname in `deploy/overlays/home/kustomization.yaml`. That overlay keeps the data in
+   [CloudNativePG](https://cloudnative-pg.io/), so install its operator first, or remove
+   `database.yaml` and its two patches to use the single PostgreSQL in the base.
 2. Create the namespace and the two secrets. They are not stored in git. Skip any you already
    have.
 
@@ -116,7 +118,6 @@ GitHub Actions builds the image when you push a version tag, and pushes it to
 
    ```bash
    kubectl apply -k deploy/overlays/home
-   kubectl -n guestbook rollout status statefulset/guestbook-postgres
    kubectl -n guestbook rollout status deploy/guestbook
    ```
 
@@ -129,14 +130,15 @@ secret later does not change the database password.
 
 ### What can still go down
 
-There are three copies of the app, spread over the nodes, but one PostgreSQL. While it is
-unreachable, no copy is ready and the site is down. The copies recover by themselves when it comes
-back. Its data is on a `local-path` volume, which is tied to one node and is not backed up. To take
-a copy:
+With the `home` overlay there are three copies of the app and two of PostgreSQL. If the node with
+the main database goes down, the other copy takes over, and the site can be unreachable while it
+does. Both keep their data on `local-path` volumes, which are tied to a node and are not backed up.
+To take a copy:
 
 ```bash
-kubectl -n guestbook exec statefulset/guestbook-postgres -- \
-  pg_dump -U guestbook guestbook > ~/guestbook-backup.sql
+kubectl -n guestbook exec "$(kubectl -n guestbook get pods -o name \
+  -l cnpg.io/cluster=guestbook-pg,cnpg.io/instanceRole=primary)" -c postgres -- \
+  pg_dump guestbook > ~/guestbook-backup.sql
 ```
 
 ### Upgrading from the SQLite version
