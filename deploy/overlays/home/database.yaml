@@ -1,6 +1,5 @@
 # PostgreSQL run by CloudNativePG, which must already be in the cluster. Two copies on two
-# worker nodes. On first creation it copies the data from the plain PostgreSQL in the base.
-# The operator makes the password, in the Secret guestbook-pg-app.
+# worker nodes. The operator makes the password, in the Secret guestbook-pg-app.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -14,14 +13,6 @@ spec:
     initdb:
       database: guestbook
       owner: guestbook
-      import:
-        type: microservice
-        databases: [guestbook]
-        source: {externalCluster: plain}
-  externalClusters:
-    - name: plain
-      connectionParameters: {host: guestbook-postgres, user: guestbook, dbname: guestbook}
-      password: {name: guestbook-db, key: password}
   storage:
     size: 2Gi
     storageClass: local-path
