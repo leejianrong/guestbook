@@ -1,0 +1,65 @@
+# PostgreSQL run by CloudNativePG, which must already be in the cluster. Two copies on two
+# worker nodes. On first creation it copies the data from the plain PostgreSQL in the base.
+# The operator makes the password, in the Secret guestbook-pg-app.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: guestbook-pg
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.12-202612280809-minimal-trixie@sha256:9f6f30c5471cb84b79178a22c199ab0849dab41f2a167d7b454678b376a5cc8e
+  bootstrap:
+    initdb:
+      database: guestbook
+      owner: guestbook
+      import:
+        type: microservice
+        databases: [guestbook]
+        source: {externalCluster: plain}
+  externalClusters:
+    - name: plain
+      connectionParameters: {host: guestbook-postgres, user: guestbook, dbname: guestbook}
+      password: {name: guestbook-db, key: password}
+  storage:
+    size: 2Gi
+    storageClass: local-path
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  affinity:
+    podAntiAffinityType: required
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: guestbook-pg
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: guestbook-pg}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: guestbook}
+      ports:
+        - {port: 5432, protocol: TCP}
+    - from:
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: guestbook-pg}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cnpg-system}
+      ports:
+        - {port: 5432, protocol: TCP}
+        - {port: 8000, protocol: TCP}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {port: 9187, protocol: TCP}
