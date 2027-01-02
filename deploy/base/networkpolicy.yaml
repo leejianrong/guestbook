@@ -1,4 +1,6 @@
-# The public port is open to the cluster; the internal port only to the monitoring namespace.
+# The public port takes traffic from Traefik in kube-system only, so other apps cannot call
+# it. Change the namespace if your ingress runs elsewhere. The internal port is open only to
+# the monitoring namespace.
 # "kubectl port-forward" is not affected, which is how you reach admin.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -9,7 +11,10 @@ spec:
     matchLabels: {app: guestbook}
   policyTypes: [Ingress]
   ingress:
-    - ports:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
         - {port: 8000, protocol: TCP}
     - from:
         - namespaceSelector:
