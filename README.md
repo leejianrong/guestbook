@@ -99,7 +99,7 @@ GitHub Actions builds the image when you push a version tag, and pushes it to
 
 1. Set your hostname in `deploy/overlays/home/kustomization.yaml`. That overlay keeps the data in
    [CloudNativePG](https://cloudnative-pg.io/), so install its operator first, or remove
-   `database.yaml` and its two patches to use the single PostgreSQL in the base.
+   `database.yaml` and the patches after the hostname to use the single PostgreSQL in the base.
 2. Create the namespace and the two secrets. They are not stored in git. Skip any you already
    have.
 
@@ -125,7 +125,8 @@ Later updates: see "Release a new version", then run `kubectl apply -k deploy/ov
 New copies start and pass their readiness check before old ones stop. To go back, set `newTag` in
 `deploy/base/kustomization.yaml` to the earlier version and apply again.
 
-PostgreSQL reads the password in `guestbook-db` only when it first creates its data. Changing the
+With the `home` overlay, CloudNativePG makes its own password and `guestbook-db` is not used.
+The PostgreSQL in the base reads the password in `guestbook-db` only when it first creates its data. Changing the
 secret later does not change the database password.
 
 ### What can still go down

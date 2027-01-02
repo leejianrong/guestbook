@@ -27,11 +27,23 @@ patches:
                   - {name: PGHOST, value: guestbook-pg-rw}
                   - name: PGPASSWORD
                     valueFrom: {secretKeyRef: {name: guestbook-pg-app, key: password}}
-  # Let the new database copy from the old one.
-  - target: {kind: NetworkPolicy, name: guestbook-postgres}
-    patch: |-
-      - op: add
-        path: /spec/ingress/0/from/-
-        value:
-          podSelector:
-            matchLabels: {cnpg.io/cluster: guestbook-pg}
+  # The database in database.yaml replaces the plain PostgreSQL in the base. Its volume,
+  # data-guestbook-postgres-0, is not deleted with it.
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: guestbook-postgres
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: guestbook-postgres
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: guestbook-postgres
